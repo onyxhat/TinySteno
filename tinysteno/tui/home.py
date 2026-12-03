@@ -108,7 +108,10 @@ class HomeScreen(Screen):
     async def on_screen_resume(self) -> None:
         """Back from another screen: show recordings made meanwhile (from the recordings
         folder, which a settings save may have changed), the personas as they are now, the
-        new default persona unless the user picked one, and Record ready."""
+        new default persona unless the user picked one, an empty Name once a saved recording
+        used it, and Record ready."""
+        if self.app.take_name_used():
+            self.query_one("#name", Input).value = ""
         await self._follow_persona_list()
         recent, more = _recent_and_more(self.app.deps.recordings_dir)
         self.query_one("#recent-label", Label).update(RECENT_LABEL_MORE if more else RECENT_LABEL)

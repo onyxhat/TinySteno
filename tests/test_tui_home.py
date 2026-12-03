@@ -3,13 +3,67 @@ import os
 import subprocess
 import sys
 
-from textual.widgets import Footer
+from textual.widgets import Footer, Input
 
 from tinysteno.tui.app import TinyStenoApp
 from tinysteno.tui.home import HomeScreen, recent_recordings
-from tests.tui_fakes import make_deps
+from tinysteno.tui.result import ResultScreen
+from tinysteno.tui.settings import SettingsScreen
+from tests.tui_fakes import FakeRecorder, make_deps
 
 CONFIG = {"persona": "1on1", "session_timeout_minutes": 120}
+
+
+async def _settle(app, pilot):
+    await app.workers.wait_for_complete()
+    await pilot.pause()
+
+
+async def _type_name(app, pilot, text: str):
+    app.screen.query_one("#name").focus()
+    await pilot.press(*text)
+
+
+async def test_name_clears_after_a_completed_session(tmp_path):
+    rec = FakeRecorder(tmp_path)
+    app = TinyStenoApp(CONFIG, make_deps(tmp_path, make_recorder=lambda: rec))
+    async with app.run_test() as pilot:
+        await _type_name(app, pilot, "Sync")
+        await pilot.press("enter")                 # record
+        await _settle(app, pilot)
+        await pilot.press("enter")                 # stop
+        await _settle(app, pilot)
+        await _settle(app, pilot)
+        assert isinstance(app.screen, ResultScreen)
+        await pilot.press("n")                     # back to Home
+        await pilot.pause()
+        assert isinstance(app.screen, HomeScreen)
+        assert app.screen.query_one("#name", Input).value == ""
+
+
+async def test_name_stays_when_recorder_fails_to_start(tmp_path):
+    rec = FakeRecorder(tmp_path, start_error=RuntimeError("no mic"))
+    app = TinyStenoApp(CONFIG, make_deps(tmp_path, make_recorder=lambda: rec))
+    async with app.run_test() as pilot:
+        await _type_name(app, pilot, "Sync")
+        await pilot.press("enter")
+        await _settle(app, pilot)
+        await _settle(app, pilot)
+        assert isinstance(app.screen, HomeScreen)
+        assert app.screen.query_one("#name", Input).value == "Sync"
+
+
+async def test_name_stays_after_visiting_settings(tmp_path):
+    app = TinyStenoApp(CONFIG, make_deps(tmp_path))
+    async with app.run_test() as pilot:
+        await _type_name(app, pilot, "Sync")
+        app.open_destination("settings")
+        await pilot.pause()
+        assert isinstance(app.screen, SettingsScreen)
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, HomeScreen)
+        assert app.screen.query_one("#name", Input).value == "Sync"
 
 
 async def test_record_button_has_focus_and_enter_starts_recording(tmp_path):

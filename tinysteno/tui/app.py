@@ -37,7 +37,7 @@ from tinysteno.tui.setup import SetupScreen
 _BUSY_SCREENS = (RecordingScreen, ProcessingScreen, ResultScreen)
 
 
-class TinyStenoApp(App):
+class TinyStenoApp(App):  # pylint: disable=too-many-public-methods
     """Record, process and review meetings from the terminal."""
 
     CSS_PATH = "styles.tcss"
@@ -62,6 +62,8 @@ class TinyStenoApp(App):
         self.deps = deps
         self.autostart = autostart
         self.initial_name = name
+        # True once a saved recording used Home's Name field: Home clears it on resume.
+        self.name_used = False
         self.initial_persona = persona
         self.timeout_override = timeout_override
         self.exit_message: str | None = None
@@ -177,6 +179,11 @@ class TinyStenoApp(App):
         self.events.append(("record", name, persona_slug))
         self.push_screen(RecordingScreen(name, persona_slug))
 
+    def take_name_used(self) -> bool:
+        """True (once) when a saved recording used Home's Name field since the last call."""
+        used, self.name_used = self.name_used, False
+        return used
+
     def _persona_loads(self, slug: str) -> bool:
         """False (after a notification) when the persona fails in a way the Recording and
         Processing screens do not report; a missing or invalid persona is theirs to report."""
@@ -196,6 +203,7 @@ class TinyStenoApp(App):
         """Hand a successfully stopped recording to processing."""
         self.events.append(("process", wav_path, persona_slug))
         self.ledger.saved(wav_path)
+        self.name_used = True
         self._replace_topmost(
             RecordingScreen, ProcessingScreen(wav_path, name, persona_slug, started_at)
         )
