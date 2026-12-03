@@ -20,6 +20,33 @@ except Exception:  # pragma: no cover
     sd = None  # type: ignore  # pylint: disable=invalid-name
 
 
+def _refresh_devices() -> None:
+    """Re-initialize PortAudio so the devices and the system default are current.
+
+    PortAudio builds its device table once, in Pa_Initialize (run by ``import sounddevice``),
+    and never updates it: a device plugged in or removed, or a changed system default, stays
+    invisible until PortAudio is initialized again. Pa_Initialize is reference-counted, so
+    every initialization is terminated before the one new one.
+
+    Call only while no PortAudio stream is open in this process (``start()`` is reachable only
+    from IDLE). Best effort: a refresh that fails leaves device discovery to report the problem.
+    """
+    if sd is None:
+        return
+    # pylint: disable=protected-access
+    try:
+        while sd._initialized > 0:
+            sd._terminate()
+    except Exception:
+        pass
+    try:
+        if sd._initialized == 0:
+            sd._initialize()
+    except Exception:
+        pass
+    # pylint: enable=protected-access
+
+
 # A channel whose peak is below this is converted at unit gain, not amplified into noise.
 NORMALISE_FLOOR = 0.003
 
@@ -275,6 +302,7 @@ class AudioRecorder:
 
     def _open_streams(self) -> None:
         """Open the raw files, the microphone stream and, where available, system audio."""
+        _refresh_devices()
         # ── microphone ────────────────────────────────────────────────────────
         result = self._get_default_input_device()
         if result is None:

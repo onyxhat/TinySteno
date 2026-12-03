@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
-from tinysteno.recorder import AudioRecorder
+from tinysteno.recorder import AudioRecorder, _refresh_devices
 
 # The real method, captured before the autouse fixture below replaces it.
 _REAL_START_MACOS_LOOPBACK = AudioRecorder._start_macos_loopback  # pylint: disable=protected-access
@@ -35,6 +35,60 @@ def _stub_input_device(mock_sd) -> None:
 
 def _make_recorder(tmp_path) -> AudioRecorder:
     return AudioRecorder(sample_rate=44100, channels=1, recordings_dir=tmp_path)
+
+
+def _stub_portaudio_refcount(mock_sd, count: int = 1) -> None:
+    """Make the mock's _terminate/_initialize keep sounddevice's ``_initialized`` count."""
+    mock_sd._initialized = count  # pylint: disable=protected-access
+
+    def terminate():
+        mock_sd._initialized -= 1  # pylint: disable=protected-access
+
+    def initialize():
+        mock_sd._initialized += 1  # pylint: disable=protected-access
+
+    mock_sd._terminate.side_effect = terminate  # pylint: disable=protected-access
+    mock_sd._initialize.side_effect = initialize  # pylint: disable=protected-access
+
+
+def test_start_refreshes_portaudio_before_querying_devices(tmp_path):
+    rec = _make_recorder(tmp_path)
+    with patch("tinysteno.recorder.sd") as mock_sd:
+        _stub_input_device(mock_sd)
+        _stub_portaudio_refcount(mock_sd)
+        rec.start()
+        names = [name for name, *_ in mock_sd.mock_calls]
+        assert names.index("_terminate") < names.index("_initialize")
+        assert names.index("_initialize") < names.index("query_devices")
+        rec.discard()
+
+
+def test_refresh_terminates_every_initialization_so_portaudio_re_enumerates(tmp_path):
+    # Pa_Initialize is reference-counted: devices are re-enumerated only once the count is 0.
+    rec = _make_recorder(tmp_path)
+    with patch("tinysteno.recorder.sd") as mock_sd:
+        _stub_input_device(mock_sd)
+        _stub_portaudio_refcount(mock_sd, count=2)
+        rec.start()
+        assert mock_sd._terminate.call_count == 2  # pylint: disable=protected-access
+        assert mock_sd._initialize.call_count == 1  # pylint: disable=protected-access
+        assert mock_sd._initialized == 1  # pylint: disable=protected-access
+        rec.discard()
+
+
+def test_start_survives_a_failing_device_refresh(tmp_path):
+    rec = _make_recorder(tmp_path)
+    with patch("tinysteno.recorder.sd") as mock_sd:
+        _stub_input_device(mock_sd)
+        _stub_portaudio_refcount(mock_sd)
+        mock_sd._terminate.side_effect = Exception("PortAudio busy")  # pylint: disable=protected-access
+        assert rec.start().endswith(".wav")
+        rec.discard()
+
+
+def test_refresh_devices_without_sounddevice_is_a_no_op():
+    with patch("tinysteno.recorder.sd", None):
+        _refresh_devices()
 
 
 def test_buffer_not_used_during_recording(tmp_path):
