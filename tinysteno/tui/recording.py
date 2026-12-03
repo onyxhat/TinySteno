@@ -268,6 +268,9 @@ class RecordingScreen(Screen):  # pylint: disable=too-many-instance-attributes
         self.started_at = datetime.now()
         self._phase = Phase.RECORDING
         self._set_status("● REC")
+        # Starting the recorder re-initialized PortAudio, which silenced stderr (the terminal
+        # output) for a moment: a frame written meanwhile is lost, so redraw everything.
+        self.app.refresh(layout=True)
         if self._quitting:  # quit arrived while the recorder was starting: save and go
             self._begin_stop()
             return

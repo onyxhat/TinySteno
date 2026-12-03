@@ -29,7 +29,11 @@ def _refresh_devices() -> None:
     every initialization is terminated before the one new one.
 
     Call only while no PortAudio stream is open in this process (``start()`` is reachable only
-    from IDLE). Best effort: a refresh that fails leaves device discovery to report the problem.
+    from IDLE). sounddevice points stderr (fd 2) at /dev/null while it initializes, so a UI
+    writing to the terminal through stderr must repaint afterwards.
+
+    A terminate that fails is ignored: the old device table stays usable. An initialize that
+    fails raises RuntimeError, since PortAudio is then down; the next call tries again.
     """
     if sd is None:
         return
@@ -39,11 +43,11 @@ def _refresh_devices() -> None:
             sd._terminate()
     except Exception:
         pass
-    try:
-        if sd._initialized == 0:
+    if sd._initialized == 0:
+        try:
             sd._initialize()
-    except Exception:
-        pass
+        except Exception as e:
+            raise RuntimeError(f"Could not initialize the audio system: {e}") from e
     # pylint: enable=protected-access
 
 

@@ -2,7 +2,7 @@
 title: "Recording breaks after device changes because PortAudio's device list is a snapshot; the Home name field is never cleared"
 author: Isaac
 date: 2026-12-03
-branch: main
+branch: fix/stale-title-and-device-refresh
 cost: { minutes: 5, tokens: 160706 }
 id: l-278bcf7f
 scope: repo
@@ -19,20 +19,17 @@ touches:
 ---
 
 ## Decided
-Two defect diagnoses, validated by code reading (fixes planned, not yet implemented — see docs/superpowers/plans/2026-12-03-stale-title-and-device-refresh.md):
+1. The previous meeting's name stayed in Home's Name field because HomeScreen lives at the bottom of the screen stack for the app's lifetime and nothing reset the Input. Fix: `finish_recording` (only a saved recording) marks the name used; Home clears it on resume via `app.take_name_used()`. A failed start, a discard and a failed save keep the name for retry.
 
-1. The previous meeting's name stays in Home's Name field because the HomeScreen lives at the bottom of the Textual screen stack for the app's lifetime and nothing ever writes the Input's value after compose(); on_screen_resume refreshes recordings, personas and the hint but not the name. Planned fix: the app marks the name as consumed in finish_recording (only a successfully saved recording), and Home clears the field on resume. A failed start, a discard and a failed save keep the name for retry.
-
-2. Recording breaks after audio device changes between sessions because PortAudio builds its device table once at Pa_Initialize (triggered by `import sounddevice` at process start) and never re-enumerates: a device plugged/unplugged or a changed system default afterwards is invisible, so the next start() opens a stale/gone device index. Restarting the app works because PortAudio re-initializes. The remedy is `sd._terminate()` + `sd._initialize()` before device discovery at each start() — both exist in sounddevice 0.5.5 and the cycle was verified to work on macOS.
+2. Recording broke after audio device changes because PortAudio builds its device table once, at Pa_Initialize (`import sounddevice`), and never re-enumerates; restarting the app was the only refresh. Fix: `_refresh_devices()` runs first in every `AudioRecorder.start()`: it terminates every initialization (Pa_Initialize is reference-counted; sounddevice keeps the count in `sd._initialized`, and its exit handler uses the same loop), then initializes once. A failed terminate is ignored; a failed initialize fails the start with a RuntimeError and the next start retries.
 
 ## Tried and ruled out
-- Python-side state as the cause of defect 2: a fresh AudioRecorder is built per session (make_recorder in cmd_tui), so no recorder state survives between sessions. The staleness is inside PortAudio.
+- Python-side state as the cause: a fresh AudioRecorder is built per session, so nothing survives between sessions. The staleness is inside PortAudio.
+- A single `_terminate()` + `_initialize()`: does not re-enumerate if PortAudio was initialized more than once.
 
 ## Watch out
-- `sd._terminate()` must never run while any PortAudio stream is open in the process. It is safe at AudioRecorder.start() because start() is only reachable from IDLE and the TUI serializes sessions via _session_busy(); keep that invariant if sessions ever overlap.
-- The macOS system-audio loopback is ScreenCaptureKit, not PortAudio, so the refresh does not touch it.
+- Never refresh while a PortAudio stream is open in the process: Pa_Terminate kills it. Safe today because start() is reachable only from IDLE and the TUI serializes sessions via `_session_busy()`.
+- `sd._initialize()` points stderr (fd 2) at /dev/null for its duration, and Textual writes every frame there: the Recording screen calls `app.refresh(layout=True)` once the recorder has started to redraw a frame lost that way.
+- The macOS system-audio loopback is ScreenCaptureKit, not PortAudio; the refresh does not touch it.
 
-In the code:
-- tinysteno/tui/home.py:108 (on_screen_resume), tinysteno/tui/app.py:193 (finish_recording)
-- tinysteno/recorder.py:171 (_get_default_input_device), :276 (_open_streams)
-- Verify refresh cycle: uv run python -c "import sounddevice as sd; sd._terminate(); sd._initialize(); print(sd.query_devices(device=None, kind='input'))"
+In the code: tinysteno/recorder.py (`_refresh_devices`, `_open_streams`), tinysteno/tui/recording.py (`_on_started`), tinysteno/tui/app.py (`finish_recording`, `take_name_used`), tinysteno/tui/home.py (`on_screen_resume`).

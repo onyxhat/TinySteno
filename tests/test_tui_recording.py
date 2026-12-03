@@ -54,6 +54,22 @@ def _release_later(gate: threading.Event, delay: float = 0.2) -> None:
     timer.start()
 
 
+async def test_screen_is_fully_repainted_once_the_recorder_has_started(app):
+    # Starting the recorder re-initializes PortAudio, which points stderr (where Textual
+    # writes every frame) at /dev/null for a moment: a frame written then is lost.
+    async with app.run_test() as pilot:
+        refreshes: list[dict] = []
+        real_refresh = app.refresh
+
+        def spy(**kwargs):
+            refreshes.append(kwargs)
+            return real_refresh(**kwargs)
+
+        app.refresh = spy
+        await _recording(pilot, app)
+        assert {"layout": True} in refreshes
+
+
 # ── tests from the brief ─────────────────────────────────────────────────────
 
 

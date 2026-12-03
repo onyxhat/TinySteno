@@ -86,6 +86,22 @@ def test_start_survives_a_failing_device_refresh(tmp_path):
         rec.discard()
 
 
+def test_failed_portaudio_restart_fails_the_start_clearly_and_the_next_start_retries(tmp_path):
+    rec = _make_recorder(tmp_path)
+    with patch("tinysteno.recorder.sd") as mock_sd:
+        _stub_input_device(mock_sd)
+        _stub_portaudio_refcount(mock_sd)
+        restart = mock_sd._initialize.side_effect  # pylint: disable=protected-access
+        mock_sd._initialize.side_effect = Exception("Pa_Initialize failed")  # pylint: disable=protected-access
+        with pytest.raises(RuntimeError, match="Pa_Initialize failed"):
+            rec.start()
+        assert not list((tmp_path / "raw").iterdir())       # the failed start left nothing
+        mock_sd._initialize.side_effect = restart  # pylint: disable=protected-access
+        assert rec.start().endswith(".wav")                  # recorder idle; this one works
+        assert mock_sd._initialized == 1  # pylint: disable=protected-access
+        rec.discard()
+
+
 def test_refresh_devices_without_sounddevice_is_a_no_op():
     with patch("tinysteno.recorder.sd", None):
         _refresh_devices()
