@@ -218,12 +218,14 @@ def test_setup_repairs_an_invalid_asked_key_with_enter(home, monkeypatch, capsys
 
 
 def test_setup_never_prints_secret_values(home, monkeypatch, capsys):
-    write_yaml(home, {"whisper_api_key_timeout": -1})
+    # Distinctive, so it cannot appear by chance in the output's paths (pytest-10, pytest-11...).
+    write_yaml(home, {"whisper_api_key_timeout": -987654321})
     monkeypatch.setattr(main, "invalid_settings",
                         lambda _stored: {"whisper_api_key_timeout": "bad"})
     run_setup(monkeypatch)
     out = capsys.readouterr().out
-    assert "(hidden)" in out and "-1" not in out
+    assert "Removing invalid setting whisper_api_key_timeout (was (hidden)): bad" in out
+    assert "987654321" not in out
 
 
 def test_setup_still_exits_1_when_the_save_fails(home, monkeypatch, capsys):
